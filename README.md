@@ -1211,6 +1211,7 @@ The main settings are in `config/mpp.php`.
 | `defaults.currency` | Global currency fallback. Default: `USD`. |
 | `defaults.grants` | Global grants fallback. Default: `1`. |
 | `methods.stripe.*` | Stripe verifier settings. |
+| `methods.stripe.livemode` | Optional boolean. Advertises whether the Stripe Business Network Profile takes live (`true`) or test (`false`) payments in Stripe charge challenges. Default: `null` (omitted). Set `STRIPE_LIVEMODE=true` or `false` explicitly; this is independent of `APP_ENV`. |
 | `methods.tempo.*` | Tempo verifier settings. |
 | `sessions.*` | Metered session storage settings. |
 | `attributes.enabled` | Enables automatic `#[RequiresPayment]` enforcement. Default: `false`. |

@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 The public API is the config file, the middleware argument syntax, the `#[RequiresPayment]` and `#[DiscoveryInfo]` attributes, the `->discovery()` route macro, the `PaymentSpec` that your checks and resolvers receive, the `Verifier` and `SettlementChecker` interfaces, and `RequirePayment::handle()`. A service constructor that the container resolves is internal, and it can change in a minor release.
 
+## [Unreleased]
+
+### Added
+
+- Optional `mpp.methods.stripe.livemode` (`STRIPE_LIVEMODE`) advertises whether the Stripe Business Network Profile takes live or test payments in Stripe charge challenges. It is omitted by default and does not affect other rails. The value must be a boolean when set.
+
 ## [2.4.0]
 
 ### Fixed
