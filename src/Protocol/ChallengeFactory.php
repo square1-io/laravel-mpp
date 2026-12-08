@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Square1\Mpp\Payment\PaymentSpec;
 use Square1\Mpp\Protocol\Requests\FiatRequestBuilder;
 use Square1\Mpp\Protocol\Requests\RailRequestBuilder;
+use Square1\Mpp\Protocol\Requests\StripeRequestBuilder;
 use Square1\Mpp\Protocol\Requests\TempoRequestBuilder;
 
 /**
@@ -218,6 +219,7 @@ class ChallengeFactory
     {
         $class = $config['request_builder'] ?? match ($method) {
             'tempo' => TempoRequestBuilder::class,
+            'stripe' => StripeRequestBuilder::class,
             default => FiatRequestBuilder::class,
         };
 

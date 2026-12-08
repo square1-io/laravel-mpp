@@ -1,6 +1,7 @@
 <?php
 
 use Carbon\CarbonImmutable;
+use Square1\Mpp\Exceptions\InvalidConfigurationException;
 use Square1\Mpp\Payment\PaymentSpec;
 use Square1\Mpp\Protocol\AcceptPayment;
 use Square1\Mpp\Protocol\Challenge;
@@ -45,6 +46,42 @@ it('mints a spec challenge whose id is the seven-slot binding', function () {
         ->and((new ChallengeBinding('test-secret'))->verify($challenge))->toBeTrue()
         ->and((new ChallengeBinding('other-secret'))->verify($challenge))->toBeFalse();
 });
+
+it('advertises an explicitly configured Stripe profile mode in the bound challenge and on the wire', function (bool $livemode) {
+    config()->set('mpp.methods.stripe.livemode', $livemode);
+
+    $challenge = $this->factory->mint(specFor(['stripe']), 'api.test', 'stripe');
+    preg_match('/request="([^"]+)"/', $challenge->headerValue(), $matches);
+    $decoded = json_decode((string) Base64Url::decode($matches[1]), true);
+
+    expect($challenge->request['methodDetails']['livemode'])->toBe($livemode)
+        ->and($decoded['methodDetails']['livemode'])->toBe($livemode)
+        ->and((new ChallengeBinding('test-secret'))->verify($challenge))->toBeTrue();
+})->with([false, true]);
+
+it('omits Stripe profile mode when unset, including when a secret key suggests a mode', function () {
+    config()->set('mpp.methods.stripe.livemode', null);
+    config()->set('mpp.methods.stripe.secret_key', 'sk_test_example');
+
+    $challenge = $this->factory->mint(specFor(['stripe']), 'api.test', 'stripe');
+
+    expect($challenge->request['methodDetails'])->not->toHaveKey('livemode');
+});
+
+it('does not advertise Stripe profile mode on another rail', function () {
+    config()->set('mpp.methods.stripe.livemode', false);
+
+    $challenges = $this->factory->mintAll(specFor(['stripe', 'tempo']), 'api.test', AcceptPayment::parse(null));
+
+    expect($challenges[0]->request['methodDetails']['livemode'])->toBeFalse()
+        ->and($challenges[1]->request['methodDetails'])->not->toHaveKey('livemode');
+});
+
+it('rejects a non-boolean Stripe profile mode', function () {
+    config()->set('mpp.methods.stripe.livemode', 'false');
+
+    $this->factory->mint(specFor(['stripe']), 'api.test', 'stripe');
+})->throws(InvalidConfigurationException::class, 'mpp.methods.stripe.livemode must be a boolean or null.');
 
 it('carries scope and metered grants in opaque, bound into the id', function () {
     $spec = new PaymentSpec(
