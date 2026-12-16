@@ -149,7 +149,7 @@ it('omits Retry-After when automatic recovery cannot change the indeterminate re
     $response->assertStatus(500)
         ->assertHeaderMissing('Retry-After')
         ->assertJsonPath('code', 'internal_payment_error');
-    expect($response->json('detail'))->toContain('operator reconciliation');
+    expect($response->json('detail'))->toContain('Reconcile the payment');
 });
 
 it('re-challenges an unknown challenge without settling', function () {
