@@ -8,6 +8,10 @@ The public API is the config file, the middleware argument syntax, the `#[Requir
 
 ## [Unreleased]
 
+### Fixed
+
+- **A lost or delayed Stripe response no longer turns into a second payable challenge.** A connection failure, retryable Stripe API error, or `processing` PaymentIntent now returns a `500` without `WWW-Authenticate`. The package retains the original challenge and credential fingerprint, then retries the same idempotent create or retrieves the known PaymentIntent when the client repeats the same credential. Retryable outcomes carry `Retry-After`; a permanently replayed Stripe `5xx` omits it and requires operator reconciliation. `mpp.settlement_pending_ttl` (`MPP_SETTLEMENT_PENDING_TTL`) controls the recovery window and defaults to 24 hours.
+
 ### Added
 
 - Optional `mpp.methods.stripe.livemode` (`STRIPE_LIVEMODE`) advertises whether the Stripe Business Network Profile takes live or test payments in Stripe charge challenges. It is omitted by default and does not affect other rails. The value must be a boolean when set.

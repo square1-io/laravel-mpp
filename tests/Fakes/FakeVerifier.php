@@ -14,6 +14,12 @@ class FakeVerifier implements Verifier
 {
     public static bool $succeed = true;
 
+    public static bool $pending = false;
+
+    public static ?string $pendingReference = 'pi_pending';
+
+    public static ?int $pendingRetryAfter = 2;
+
     public static int $calls = 0;
 
     /** @var array<string, mixed> */
@@ -25,6 +31,9 @@ class FakeVerifier implements Verifier
     public static function reset(): void
     {
         self::$succeed = true;
+        self::$pending = false;
+        self::$pendingReference = 'pi_pending';
+        self::$pendingRetryAfter = 2;
         self::$calls = 0;
         self::$lastContext = [];
         self::$lastSettledAmount = null;
@@ -39,6 +48,10 @@ class FakeVerifier implements Verifier
         // exercise genuine behaviour: no SPT, no settlement.
         if ($credential->spt() === null) {
             return SettlementResult::failure('No SPT presented.');
+        }
+
+        if (self::$pending) {
+            return SettlementResult::pending(self::$pendingReference, self::$pendingRetryAfter);
         }
 
         if (! self::$succeed) {

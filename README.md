@@ -893,9 +893,10 @@ A challenge is single-use, and the first successful settlement burns it. What a 
 | First valid payment | `200` plus `Payment-Receipt` | Settled. |
 | Retry of an already-settled challenge (for example, the `200` was lost) | `200` plus the original `Payment-Receipt` | Already paid. Here is the receipt again. No second charge. |
 | Retry while the first settlement is still in flight | `409` plus `Retry-After` | Wait and retry. Do not pay again. |
+| Stripe may have accepted the payment, but its outcome is not known | `500`, normally plus `Retry-After` | Retry the same request with the same credential. Do not pay again. A permanently replayed Stripe `5xx` omits `Retry-After` and requires operator reconciliation. |
 | An unknown, expired, or tampered challenge | `402` plus a fresh challenge | This one needs paying. |
 
-The differences are deliberate. Only a `402` means "pay". A `409` means that the payment is in progress, so the client waits. A replayed `200` means that the client has already paid. A conformant agent that reads these signals does not pay twice on a retry.
+The differences are deliberate. Only a `402` means "pay". A `409` means that the payment is in progress. A retryable `500` means that the rail may have accepted it, so the client repeats the same credential while the package recovers the original settlement. A replayed `200` means that the client has already paid. A conformant agent that reads these signals does not pay twice on a retry.
 
 This holds within the limits below. The gate cannot replay a response that it never recorded, so such a retry takes a fresh `402`. That happens after a crash before the record, and for a streamed, binary or over-limit response. Add idempotency in your application for a side effect that must survive that window.
 
@@ -903,6 +904,7 @@ The package keeps a settled response in a ledger for a short time, which `mpp.se
 
 ```dotenv
 MPP_SETTLEMENT_REPLAY_TTL=300   # seconds a settled payment is replayable (default 300)
+MPP_SETTLEMENT_PENDING_TTL=86400 # seconds an indeterminate payment is recoverable (default 86400)
 ```
 
 The challenge id alone does not grant a replay. The id travels in the `402` and in the credential, so it is not a secret. The gate stores a fingerprint that no one can reverse, over three things: the successful credential, the request body, and the concrete request target. It replays only when a retry matches that fingerprint. A different credential, a changed body, or a different target does not receive the paid response.
@@ -1203,9 +1205,10 @@ The main settings are in `config/mpp.php`.
 | `challenge_ttl` | Challenge lifetime in seconds. Default: `300`. |
 | `session_ttl` | Metered session lifetime in seconds. Default: `3600`. |
 | `settlement_replay_ttl` | How long a settled response stays replayable for retries, in seconds. Default: `300`. |
+| `settlement_pending_ttl` | How long an indeterminate settlement can be recovered with the same credential, in seconds. Default: `86400`. |
 | `replay_max_bytes` | Largest response body snapshotted for replay. Streamed, binary, or larger responses are not replayable. Default: `262144`. |
 | `settle_lock_ttl` | Settlement lock lifetime in seconds. Must outlive the slowest rail. Default: `300`. |
-| `cache_store` | Cache store for challenges, the replay ledger, and the settlement lock. Null follows the app default. Production multi-node needs a shared atomic store. |
+| `cache_store` | Cache store for challenges, pending settlements, the replay ledger, and the settlement lock. Null follows the app default. Production multi-node needs a shared atomic store. |
 | `default_method` | Primary settlement method. Default: `stripe`. |
 | `defaults.amount` | Global price fallback. Leave null to require each route to set a price. |
 | `defaults.currency` | Global currency fallback. Default: `USD`. |

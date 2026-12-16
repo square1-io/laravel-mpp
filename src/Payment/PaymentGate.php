@@ -19,6 +19,7 @@ use Square1\Mpp\Protocol\ChallengeFactory;
 use Square1\Mpp\Protocol\ChallengeStore;
 use Square1\Mpp\Protocol\Credential;
 use Square1\Mpp\Protocol\CredentialParser;
+use Square1\Mpp\Protocol\PendingSettlementStore;
 use Square1\Mpp\Protocol\Receipt;
 use Square1\Mpp\Protocol\SettlementLedger;
 use Square1\Mpp\Protocol\SettlementRecord;
@@ -61,6 +62,7 @@ class PaymentGate
         private readonly CacheFactory $cache,
         private readonly MethodConfigValidator $configValidator,
         private readonly SettlementLedger $ledger,
+        private readonly PendingSettlementStore $pendingSettlements,
         private readonly int $sessionTtl = 3600,
         private readonly int $settleLockTtl = 300,
         private readonly int $replayMaxBytes = 262144,
@@ -131,7 +133,8 @@ class PaymentGate
     private function settle(Request $request, Closure $next, PaymentSpec $spec, Credential $credential): Response
     {
         $challengeId = $credential->challengeId();
-        $challenge = $challengeId ? $this->challenges->find($challengeId) : null;
+        $pending = $challengeId ? $this->pendingSettlements->find($challengeId) : null;
+        $challenge = $challengeId ? ($this->challenges->find($challengeId) ?? $pending?->challenge) : null;
 
         if (! $challenge) {
             // The challenge no longer exists. The client can still have paid it and
@@ -148,7 +151,7 @@ class PaymentGate
             return $this->challenge($request, $spec, 'The challenge is unknown, already used or expired. A new challenge has been issued.', 'invalid-challenge');
         }
 
-        if ($challenge->isExpired()) {
+        if ($challenge->isExpired() && $pending === null) {
             $this->challenges->burn($challenge->id);
 
             return $this->challenge($request, $spec, 'The challenge has expired. A new challenge has been issued.', 'payment-expired');
@@ -159,7 +162,7 @@ class PaymentGate
         // the terms the client answers are the terms that this server minted,
         // under the current secret. A challenge that the server minted under a
         // rotated secret fails here.
-        if (! $this->binding->verify($challenge)) {
+        if ($pending === null && ! $this->binding->verify($challenge)) {
             return $this->challenge($request, $spec, 'The challenge binding is invalid.', 'invalid-challenge');
         }
 
@@ -170,6 +173,10 @@ class PaymentGate
         // no longer offers tempo must not settle a tempo challenge that the
         // server minted while the route did offer it.
         if ($challenge->scope() !== $spec->scope || ! in_array($challenge->method, $spec->offeredMethods, true)) {
+            if ($pending !== null) {
+                return $this->settlementOutcomeUnknown($challenge->id, 2);
+            }
+
             return $this->challenge($request, $spec, 'This challenge was not issued for this resource. A new challenge has been issued.', 'invalid-challenge');
         }
 
@@ -183,6 +190,10 @@ class PaymentGate
         // chooses every body and route, so it is safe to allow an absent key.
         $resource = $challenge->opaque['resource'] ?? null;
         if ($resource !== null && $resource !== $this->resourceIdentity($request)) {
+            if ($pending !== null) {
+                return $this->settlementOutcomeUnknown($challenge->id, 2);
+            }
+
             return $this->challenge($request, $spec, 'This challenge was not issued for this resource. A new challenge has been issued.', 'invalid-challenge');
         }
 
@@ -193,6 +204,10 @@ class PaymentGate
         // before this feature. A client therefore cannot change the body after
         // the quote.
         if ($challenge->digestParam() !== '' && $challenge->digestParam() !== (Digest::forRequest($request) ?? '')) {
+            if ($pending !== null) {
+                return $this->settlementOutcomeUnknown($challenge->id, 2);
+            }
+
             return $this->challenge($request, $spec, 'The request body does not match the challenge. A new challenge has been issued.', 'invalid-challenge');
         }
 
@@ -200,6 +215,10 @@ class PaymentGate
         // change. A field that is present but altered, such as a changed method,
         // is a malformed credential.
         if (! $credential->echoes($challenge)) {
+            if ($pending !== null) {
+                return $this->settlementOutcomeUnknown($challenge->id, 2);
+            }
+
             return $this->challenge($request, $spec, 'The credential does not echo the challenge it names.', 'malformed-credential');
         }
 
@@ -232,7 +251,9 @@ class PaymentGate
             // first-payment path to one lookup. The gate always burns a settled id,
             // so a live challenge can never have a ledger record. A ledger read here
             // would always miss.
-            if (! $this->challenges->exists($challenge->id)) {
+            $pending = $this->pendingSettlements->find($challenge->id);
+
+            if (! $this->challenges->exists($challenge->id) && $pending === null) {
                 if ($replay = $this->replayIfSettled($challenge->id, $credential, $request)) {
                     return $replay;
                 }
@@ -249,11 +270,37 @@ class PaymentGate
             // guarantee in force.
             $fingerprint = $this->credentialFingerprint($credential, $request);
 
+            // Only the exact credential and request whose outcome became
+            // indeterminate can resume it. A changed SPT must never inherit the
+            // original payment's state.
+            if ($pending !== null && ! hash_equals($pending->fingerprint, $fingerprint)) {
+                return $this->settlementOutcomeUnknown($challenge->id, 2);
+            }
+
             $result = $this->verifiers->make($method)->verify($credential, $challenge, [
                 'customer' => $this->resolvePayerCustomer($request, $method),
+                'pending_settlement_ref' => $pending?->settlementRef,
             ]);
 
+            if ($result->pending) {
+                $this->pendingSettlements->record(
+                    $challenge,
+                    $fingerprint,
+                    $result->settlementRef ?? $pending?->settlementRef,
+                );
+
+                return $this->settlementOutcomeUnknown($challenge->id, $result->retryAfter);
+            }
+
+            $this->pendingSettlements->forget($challenge->id);
+
             if (! $result->succeeded) {
+                // A definitive result closes an earlier indeterminate attempt.
+                // Retire that original challenge before issuing a new one.
+                if ($pending !== null) {
+                    $this->challenges->burn($challenge->id);
+                }
+
                 return $this->challenge($request, $spec, 'Payment was not settled: '.$result->failureReason, 'verification-failed');
             }
 
@@ -448,11 +495,38 @@ class PaymentGate
     }
 
     /**
+     * Returns a retryable 500 when the rail may have accepted the payment.
+     *
+     * A 402 would tell the caller to pay again. This response instead tells it
+     * to repeat the same request and credential while the package recovers the
+     * original settlement.
+     */
+    private function settlementOutcomeUnknown(string $challengeId, ?int $retryAfter): Response
+    {
+        $detail = $retryAfter === null
+            ? 'The payment may have been accepted, but Stripe permanently replayed an indeterminate server error. Reconcile the payment in Stripe before retrying or charging again.'
+            : 'The payment may have been accepted, but its final outcome is not known. Retry the same request with the same credential. Do not send a new payment.';
+
+        $response = $this->problem([
+            'type' => 'https://paymentauth.org/problems/internal-payment-error',
+            'title' => 'Payment Outcome Unknown',
+            'status' => Response::HTTP_INTERNAL_SERVER_ERROR,
+            'code' => 'internal_payment_error',
+            'detail' => $detail,
+            'challengeId' => $challengeId,
+        ], Response::HTTP_INTERNAL_SERVER_ERROR);
+
+        return $retryAfter === null
+            ? $response
+            : $response->header('Retry-After', (string) max(1, $retryAfter));
+    }
+
+    /**
      * Returns an RFC 9457 problem+json response with the shared MPP framing.
      *
      * The framing is the application/problem+json media type, and no caching.
      * The caller adds the headers for its own response: WWW-Authenticate on a
-     * 402, and Retry-After on a 409.
+     * 402, and Retry-After on a retryable 409 or 500.
      *
      * @param  array<string, mixed>  $body
      */

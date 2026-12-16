@@ -22,6 +22,8 @@ class SettlementResult
         public readonly ?string $currency = null,
         public readonly ?CarbonImmutable $settledAt = null,
         public readonly ?string $failureReason = null,
+        public readonly bool $pending = false,
+        public readonly ?int $retryAfter = 2,
     ) {}
 
     /**
@@ -42,5 +44,19 @@ class SettlementResult
     public static function failure(string $reason): self
     {
         return new self(succeeded: false, failureReason: $reason);
+    }
+
+    /**
+     * Builds an indeterminate result. The rail may have accepted the payment,
+     * so the caller must retry the same credential instead of paying again.
+     */
+    public static function pending(?string $settlementRef = null, ?int $retryAfter = 2): self
+    {
+        return new self(
+            succeeded: false,
+            settlementRef: $settlementRef,
+            pending: true,
+            retryAfter: $retryAfter === null ? null : max(1, $retryAfter),
+        );
     }
 }
