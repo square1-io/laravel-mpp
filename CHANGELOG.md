@@ -15,6 +15,7 @@ The public API is the config file, the middleware argument syntax, the `#[Requir
 ### Added
 
 - Optional `mpp.methods.stripe.livemode` (`STRIPE_LIVEMODE`) advertises whether the Stripe Business Network Profile takes live or test payments in Stripe charge challenges. It is omitted by default and does not affect other rails. The value must be a boolean when set.
+- Human-readable RFC 9457 problem titles and details now use namespaced Laravel translations. Applications can publish them with `php artisan vendor:publish --tag=mpp-translations`, override them under `lang/vendor/mpp`, and select the response language through the application locale. Machine-readable problem types, codes, statuses and headers remain stable.
 
 ## [2.4.0]
 

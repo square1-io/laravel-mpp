@@ -1,0 +1,15 @@
+<?php
+
+namespace Square1\Mpp\Protocol;
+
+/** Machine-readable problem identifiers. Human-readable text is translated. */
+final class ProblemType
+{
+    public const BASE_URI = 'https://paymentauth.org/problems/';
+
+    public const SETTLEMENT_IN_PROGRESS = self::BASE_URI.'settlement-in-progress';
+
+    public const INTERNAL_PAYMENT_ERROR = self::BASE_URI.'internal-payment-error';
+
+    public const INTERNAL_PAYMENT_ERROR_CODE = 'internal_payment_error';
+}

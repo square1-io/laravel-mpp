@@ -152,6 +152,24 @@ it('omits Retry-After when automatic recovery cannot change the indeterminate re
     expect($response->json('detail'))->toContain('Reconcile the payment');
 });
 
+it('lets the application translate human-readable problem text without changing machine identifiers', function () {
+    app('translator')->addLines([
+        'problems.payment_outcome_unknown.title' => 'Résultat du paiement inconnu',
+        'problems.payment_outcome_unknown.retryable_detail' => 'Réessayez la même requête avec le même justificatif.',
+    ], 'fr', 'mpp');
+    app()->setLocale('fr');
+    FakeVerifier::$pending = true;
+
+    $response = payWithSpt($this, getChallenge($this, '/clip'), '/clip');
+
+    $response->assertStatus(500)
+        ->assertHeader('Content-Language', 'fr')
+        ->assertJsonPath('type', 'https://paymentauth.org/problems/internal-payment-error')
+        ->assertJsonPath('code', 'internal_payment_error')
+        ->assertJsonPath('title', 'Résultat du paiement inconnu')
+        ->assertJsonPath('detail', 'Réessayez la même requête avec le même justificatif.');
+});
+
 it('re-challenges an unknown challenge without settling', function () {
     payWithSpt($this, ['id' => 'chal_nope', 'sig' => 'x'], '/clip')->assertStatus(402);
 

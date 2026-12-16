@@ -20,6 +20,7 @@ use Square1\Mpp\Protocol\ChallengeStore;
 use Square1\Mpp\Protocol\Credential;
 use Square1\Mpp\Protocol\CredentialParser;
 use Square1\Mpp\Protocol\PendingSettlementStore;
+use Square1\Mpp\Protocol\ProblemType;
 use Square1\Mpp\Protocol\Receipt;
 use Square1\Mpp\Protocol\SettlementLedger;
 use Square1\Mpp\Protocol\SettlementRecord;
@@ -103,7 +104,7 @@ class PaymentGate
             // read. The request is malformed, which is different from a request
             // with no credential. A request with no credential asks for the price.
             // Answer with the typed problem and a fresh challenge.
-            return $this->challenge($request, $spec, 'The Payment credential could not be parsed. A new challenge has been issued.', 'malformed-credential');
+            return $this->challenge($request, $spec, $this->translated('details.malformed_credential'), 'malformed-credential');
         }
 
         if ($credential?->isSession()) {
@@ -124,7 +125,7 @@ class PaymentGate
         $session = $this->sessions->consume((string) $credential->session, $spec->scope);
 
         if (! $session) {
-            return $this->challenge($request, $spec, 'The session is invalid, out of scope, exhausted or expired. A new challenge has been issued.', 'invalid-challenge');
+            return $this->challenge($request, $spec, $this->translated('details.invalid_session'), 'invalid-challenge');
         }
 
         return $this->serve($request, $next, session: $session);
@@ -148,13 +149,13 @@ class PaymentGate
                 return $replay;
             }
 
-            return $this->challenge($request, $spec, 'The challenge is unknown, already used or expired. A new challenge has been issued.', 'invalid-challenge');
+            return $this->challenge($request, $spec, $this->translated('details.unknown_challenge'), 'invalid-challenge');
         }
 
         if ($challenge->isExpired() && $pending === null) {
             $this->challenges->burn($challenge->id);
 
-            return $this->challenge($request, $spec, 'The challenge has expired. A new challenge has been issued.', 'payment-expired');
+            return $this->challenge($request, $spec, $this->translated('details.expired_challenge'), 'payment-expired');
         }
 
         // This check is significant. The id IS the HMAC over the seven slots of
@@ -163,7 +164,7 @@ class PaymentGate
         // under the current secret. A challenge that the server minted under a
         // rotated secret fails here.
         if ($pending === null && ! $this->binding->verify($challenge)) {
-            return $this->challenge($request, $spec, 'The challenge binding is invalid.', 'invalid-challenge');
+            return $this->challenge($request, $spec, $this->translated('details.invalid_binding'), 'invalid-challenge');
         }
 
         // A challenge authorises the resource that the server minted it for,
@@ -177,7 +178,7 @@ class PaymentGate
                 return $this->settlementOutcomeUnknown($challenge->id, 2);
             }
 
-            return $this->challenge($request, $spec, 'This challenge was not issued for this resource. A new challenge has been issued.', 'invalid-challenge');
+            return $this->challenge($request, $spec, $this->translated('details.wrong_resource'), 'invalid-challenge');
         }
 
         // This binds the challenge to the identity of the route. Scope is not a
@@ -194,7 +195,7 @@ class PaymentGate
                 return $this->settlementOutcomeUnknown($challenge->id, 2);
             }
 
-            return $this->challenge($request, $spec, 'This challenge was not issued for this resource. A new challenge has been issued.', 'invalid-challenge');
+            return $this->challenge($request, $spec, $this->translated('details.wrong_resource'), 'invalid-challenge');
         }
 
         // This binds the body of the request (RFC 9530 digest). The paid retry
@@ -208,7 +209,7 @@ class PaymentGate
                 return $this->settlementOutcomeUnknown($challenge->id, 2);
             }
 
-            return $this->challenge($request, $spec, 'The request body does not match the challenge. A new challenge has been issued.', 'invalid-challenge');
+            return $this->challenge($request, $spec, $this->translated('details.body_mismatch'), 'invalid-challenge');
         }
 
         // The credential must echo the challenge that it names, without a
@@ -219,7 +220,7 @@ class PaymentGate
                 return $this->settlementOutcomeUnknown($challenge->id, 2);
             }
 
-            return $this->challenge($request, $spec, 'The credential does not echo the challenge it names.', 'malformed-credential');
+            return $this->challenge($request, $spec, $this->translated('details.credential_mismatch'), 'malformed-credential');
         }
 
         // The stored challenge is authoritative for the settlement method. The
@@ -258,7 +259,7 @@ class PaymentGate
                     return $replay;
                 }
 
-                return $this->challenge($request, $spec, 'The challenge has already been used. A new challenge has been issued.', 'invalid-challenge');
+                return $this->challenge($request, $spec, $this->translated('details.used_challenge'), 'invalid-challenge');
             }
 
             // Compute the idempotency fingerprint BEFORE the gate charges or runs
@@ -301,7 +302,9 @@ class PaymentGate
                     $this->challenges->burn($challenge->id);
                 }
 
-                return $this->challenge($request, $spec, 'Payment was not settled: '.$result->failureReason, 'verification-failed');
+                return $this->challenge($request, $spec, $this->translated('details.settlement_failed', [
+                    'reason' => $result->failureReason,
+                ]), 'verification-failed');
             }
 
             $receipt = Receipt::fromSettlement($challenge, $result, $method);
@@ -486,10 +489,10 @@ class PaymentGate
     private function settlementInProgress(string $challengeId): Response
     {
         return $this->problem([
-            'type' => 'https://paymentauth.org/problems/settlement-in-progress',
-            'title' => 'Settlement In Progress',
+            'type' => ProblemType::SETTLEMENT_IN_PROGRESS,
+            'title' => $this->translated('settlement_in_progress.title'),
             'status' => Response::HTTP_CONFLICT,
-            'detail' => 'A payment for this challenge is already settling. Retry the same request shortly. Do not send a new payment.',
+            'detail' => $this->translated('settlement_in_progress.detail'),
             'challengeId' => $challengeId,
         ], Response::HTTP_CONFLICT)->header('Retry-After', '2');
     }
@@ -504,14 +507,14 @@ class PaymentGate
     private function settlementOutcomeUnknown(string $challengeId, ?int $retryAfter): Response
     {
         $detail = $retryAfter === null
-            ? 'The payment may have been accepted, but Stripe permanently replayed an indeterminate server error. Reconcile the payment in Stripe before retrying or charging again.'
-            : 'The payment may have been accepted, but its final outcome is not known. Retry the same request with the same credential. Do not send a new payment.';
+            ? $this->translated('payment_outcome_unknown.reconciliation_detail')
+            : $this->translated('payment_outcome_unknown.retryable_detail');
 
         $response = $this->problem([
-            'type' => 'https://paymentauth.org/problems/internal-payment-error',
-            'title' => 'Payment Outcome Unknown',
+            'type' => ProblemType::INTERNAL_PAYMENT_ERROR,
+            'title' => $this->translated('payment_outcome_unknown.title'),
             'status' => Response::HTTP_INTERNAL_SERVER_ERROR,
-            'code' => 'internal_payment_error',
+            'code' => ProblemType::INTERNAL_PAYMENT_ERROR_CODE,
             'detail' => $detail,
             'challengeId' => $challengeId,
         ], Response::HTTP_INTERNAL_SERVER_ERROR);
@@ -535,7 +538,19 @@ class PaymentGate
         return response()
             ->json($body, $status)
             ->header('Content-Type', 'application/problem+json')
+            ->header('Content-Language', app()->getLocale())
             ->header('Cache-Control', 'no-store');
+    }
+
+    /**
+     * Returns a human-readable problem message in the application's locale.
+     * Machine-readable problem types and codes are deliberately not translated.
+     *
+     * @param  array<string, mixed>  $replace
+     */
+    private function translated(string $key, array $replace = []): string
+    {
+        return trans('mpp::problems.'.$key, $replace);
     }
 
     private function serve(Request $request, Closure $next, ?Receipt $receipt = null, ?Session $session = null): Response

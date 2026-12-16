@@ -151,9 +151,15 @@ class MppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $this->loadTranslationsFrom(__DIR__.'/../lang', 'mpp');
+
         $this->publishes([
             __DIR__.'/../config/mpp.php' => config_path('mpp.php'),
         ], 'mpp-config');
+
+        $this->publishes([
+            __DIR__.'/../lang' => lang_path('vendor/mpp'),
+        ], 'mpp-translations');
 
         $this->publishes([
             __DIR__.'/../database/migrations/create_mpp_sessions_table.php.stub' => $this->migrationPath('create_mpp_sessions_table'),

@@ -928,6 +928,20 @@ A lock serialises the concurrent settlements of one challenge. Its lifetime cove
 > that must never repeat. On a card rail and on an on-chain rail, the practical
 > exposure of this window is very small.
 
+### Localising protocol responses
+
+The machine-readable parts of an MPP problem response do not change with the application locale. These include the HTTP status, the problem `type`, the `code`, `challengeId`, and headers such as `Retry-After`. Clients should make decisions from those fields, not from English text.
+
+The human-readable `title` and `detail` fields use Laravel's translation system. The package ships English defaults under the `mpp` namespace and adds the current application locale as the response's `Content-Language` header.
+
+Publish the defaults when you want to customise them:
+
+```bash
+php artisan vendor:publish --tag=mpp-translations
+```
+
+Laravel writes them to `lang/vendor/mpp/en/problems.php`. Add another locale under the same directory, or replace individual English values there. An application that selects its locale from `Accept-Language` therefore returns localised problem text while every machine identifier stays stable.
+
 ## Dynamic Pricing
 
 Everything above prices a route. Sometimes the price belongs to the request instead. A pro account pays \$2.50 where a free account pays \$5.00. A partner receives a larger bundle for the same money. A caller in another region pays in another currency.
