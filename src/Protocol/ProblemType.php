@@ -7,6 +7,10 @@ final class ProblemType
 {
     public const BASE_URI = 'https://paymentauth.org/problems/';
 
+    public const INVALID_CHALLENGE_SLUG = 'invalid-challenge';
+
+    public const CREDENTIAL_REPLAYED_CODE = 'credential_replayed';
+
     public const SETTLEMENT_IN_PROGRESS = self::BASE_URI.'settlement-in-progress';
 
     public const INTERNAL_PAYMENT_ERROR = self::BASE_URI.'internal-payment-error';

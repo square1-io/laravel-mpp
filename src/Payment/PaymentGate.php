@@ -298,13 +298,23 @@ class PaymentGate
             if (! $result->succeeded) {
                 // A definitive result closes an earlier indeterminate attempt.
                 // Retire that original challenge before issuing a new one.
-                if ($pending !== null) {
+                if ($pending !== null || $result->problemCode === ProblemType::CREDENTIAL_REPLAYED_CODE) {
                     $this->challenges->burn($challenge->id);
                 }
 
-                return $this->challenge($request, $spec, $this->translated('details.settlement_failed', [
-                    'reason' => $result->failureReason,
-                ]), 'verification-failed');
+                $detail = $result->problemCode === ProblemType::CREDENTIAL_REPLAYED_CODE
+                    ? $this->translated('details.credential_replayed')
+                    : $this->translated('details.settlement_failed', [
+                        'reason' => $result->failureReason,
+                    ]);
+
+                return $this->challenge(
+                    $request,
+                    $spec,
+                    $detail,
+                    $result->problemType ?? 'verification-failed',
+                    $result->problemCode,
+                );
             }
 
             $receipt = Receipt::fromSettlement($challenge, $result, $method);
@@ -580,7 +590,13 @@ class PaymentGate
         return $response;
     }
 
-    private function challenge(Request $request, PaymentSpec $spec, ?string $detail = null, string $type = 'payment-required'): Response
+    private function challenge(
+        Request $request,
+        PaymentSpec $spec,
+        ?string $detail = null,
+        string $type = 'payment-required',
+        ?string $code = null,
+    ): Response
     {
         $realm = config('mpp.realm') ?? $request->getHost();
         $accept = AcceptPayment::parse($request->header('Accept-Payment'));
@@ -601,7 +617,7 @@ class PaymentGate
             $this->challenges->put($challenge);
         }
 
-        $document = $this->factory->problemDocument($challenges, $detail, $type);
+        $document = $this->factory->problemDocument($challenges, $detail, $type, $code);
 
         return $this->problem($document, (int) $document['status'])
             ->header('WWW-Authenticate', $this->factory->wwwAuthenticateLines($challenges));

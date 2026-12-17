@@ -180,7 +180,12 @@ class ChallengeFactory
      * @param  list<Challenge>  $challenges
      * @return array<string, mixed>
      */
-    public function problemDocument(array $challenges, ?string $detail = null, string $type = 'payment-required'): array
+    public function problemDocument(
+        array $challenges,
+        ?string $detail = null,
+        string $type = 'payment-required',
+        ?string $code = null,
+    ): array
     {
         $problem = self::PROBLEMS[$type] ?? self::PROBLEMS['payment-required'];
         $slug = isset(self::PROBLEMS[$type]) ? $type : 'payment-required';
@@ -195,6 +200,10 @@ class ChallengeFactory
 
         if ($challenges !== []) {
             $document['challengeId'] = $challenges[0]->id;
+        }
+
+        if ($code !== null) {
+            $document['code'] = $code;
         }
 
         return $document;

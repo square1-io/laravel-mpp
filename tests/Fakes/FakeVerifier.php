@@ -16,6 +16,8 @@ class FakeVerifier implements Verifier
 
     public static bool $pending = false;
 
+    public static bool $credentialReplayed = false;
+
     public static ?string $pendingReference = 'pi_pending';
 
     public static ?int $pendingRetryAfter = 2;
@@ -32,6 +34,7 @@ class FakeVerifier implements Verifier
     {
         self::$succeed = true;
         self::$pending = false;
+        self::$credentialReplayed = false;
         self::$pendingReference = 'pi_pending';
         self::$pendingRetryAfter = 2;
         self::$calls = 0;
@@ -52,6 +55,10 @@ class FakeVerifier implements Verifier
 
         if (self::$pending) {
             return SettlementResult::pending(self::$pendingReference, self::$pendingRetryAfter);
+        }
+
+        if (self::$credentialReplayed) {
+            return SettlementResult::credentialReplayed();
         }
 
         if (! self::$succeed) {

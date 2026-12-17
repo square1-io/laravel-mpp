@@ -7,6 +7,7 @@ use Square1\Mpp\Protocol\Credential;
 use Square1\Mpp\Settlement\StripeVerifier;
 use Square1\Mpp\Support\Money;
 use Stripe\Exception\ApiConnectionException;
+use Stripe\Exception\IdempotencyException;
 use Stripe\PaymentIntent;
 use Stripe\Service\PaymentIntentService;
 use Stripe\StripeClient;
@@ -133,6 +134,58 @@ it('does not invite automatic retries when Stripe permanently replays a stored s
     expect($result->pending)->toBeTrue()
         ->and($result->retryAfter)->toBeNull();
 });
+
+it('rejects a Stripe idempotency exception as a replayed credential', function () {
+    $service = Mockery::mock(PaymentIntentService::class);
+    $service->shouldReceive('create')->once()->andThrow(IdempotencyException::factory(
+        'key was already used',
+        400,
+        null,
+        ['error' => ['type' => 'idempotency_error']],
+    ));
+
+    $result = (new StripeVerifier('sk_test_x', client: stripeClientWith($service)))
+        ->verify(new Credential(challenge: ['id' => 'chal_test'], payload: ['spt' => 'spt_x']), stripeChallenge());
+
+    expect($result->pending)->toBeFalse()
+        ->and($result->problemType)->toBe('invalid-challenge')
+        ->and($result->problemCode)->toBe('credential_replayed');
+});
+
+it('rejects Stripe idempotency conflict signals as replayed credentials', function (ApiConnectionException $exception) {
+    $service = Mockery::mock(PaymentIntentService::class);
+    $service->shouldReceive('create')->once()->andThrow($exception);
+
+    $result = (new StripeVerifier('sk_test_x', client: stripeClientWith($service)))
+        ->verify(new Credential(challenge: ['id' => 'chal_test'], payload: ['spt' => 'spt_x']), stripeChallenge());
+
+    expect($result->pending)->toBeFalse()
+        ->and($result->problemType)->toBe('invalid-challenge')
+        ->and($result->problemCode)->toBe('credential_replayed');
+})->with([
+    'HTTP 409' => fn () => ApiConnectionException::factory('key in use', 409),
+    'Stripe error code' => fn () => ApiConnectionException::factory(
+        'key in use',
+        400,
+        null,
+        ['error' => ['code' => 'idempotency_key_in_use']],
+        null,
+        'idempotency_key_in_use',
+    ),
+    'Stripe error type' => fn () => ApiConnectionException::factory(
+        'key in use',
+        400,
+        null,
+        ['error' => ['type' => 'idempotency_error']],
+    ),
+    'replayed response below 500' => fn () => ApiConnectionException::factory(
+        'stored refusal',
+        402,
+        null,
+        null,
+        ['Idempotent-Replayed' => 'true'],
+    ),
+]);
 
 it('fails when the settled amount does not match', function () {
     Log::spy();

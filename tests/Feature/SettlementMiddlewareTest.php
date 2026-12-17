@@ -152,6 +152,23 @@ it('omits Retry-After when automatic recovery cannot change the indeterminate re
     expect($response->json('detail'))->toContain('Reconcile the payment');
 });
 
+it('retires a replayed credential and answers with a typed fresh challenge', function () {
+    $challenge = getChallenge($this, '/clip');
+    FakeVerifier::$credentialReplayed = true;
+
+    $response = payWithSpt($this, $challenge, '/clip');
+
+    $response->assertStatus(402)
+        ->assertHeader('WWW-Authenticate')
+        ->assertJsonPath('type', 'https://paymentauth.org/problems/invalid-challenge')
+        ->assertJsonPath('code', 'credential_replayed');
+    expect($response->json('detail'))->toContain('already been processed')
+        ->and($response->json('challengeId'))->not->toBe($challenge['id']);
+
+    payWithSpt($this, $challenge, '/clip')->assertStatus(402);
+    expect(FakeVerifier::$calls)->toBe(1);
+});
+
 it('lets the application translate human-readable problem text without changing machine identifiers', function () {
     app('translator')->addLines([
         'problems.payment_outcome_unknown.title' => 'Résultat du paiement inconnu',

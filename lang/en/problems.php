@@ -42,6 +42,7 @@ return [
         'body_mismatch' => 'The request body does not match the challenge. A new challenge has been issued.',
         'credential_mismatch' => 'The credential does not echo the challenge it names.',
         'used_challenge' => 'The challenge has already been used. A new challenge has been issued.',
+        'credential_replayed' => 'This payment credential has already been processed or is still being processed. Use the new challenge instead of retrying this credential.',
         'settlement_failed' => 'Payment was not settled: :reason',
     ],
 

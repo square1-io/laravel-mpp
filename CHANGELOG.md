@@ -11,6 +11,7 @@ The public API is the config file, the middleware argument syntax, the `#[Requir
 ### Fixed
 
 - **A lost or delayed Stripe response no longer turns into a second payable challenge.** A connection failure, retryable Stripe API error, or `processing` PaymentIntent now returns a `500` without `WWW-Authenticate`. The package retains the original challenge and credential fingerprint, then retries the same idempotent create or retrieves the known PaymentIntent when the client repeats the same credential. Retryable outcomes carry `Retry-After`; a permanently replayed Stripe `5xx` omits it and requires operator reconciliation. `mpp.settlement_pending_ttl` (`MPP_SETTLEMENT_PENDING_TTL`) controls the recovery window and defaults to 24 hours.
+- Stripe idempotency conflicts and replayed responses below `500` now retire the spent Credential and return a fresh `invalid-challenge` response with code `credential_replayed`. The package recognises HTTP `409`, Stripe's `idempotency_key_in_use` code, `idempotency_error` type, and `Idempotent-Replayed` header. Replayed `5xx` responses remain indeterminate and require reconciliation.
 
 ### Added
 

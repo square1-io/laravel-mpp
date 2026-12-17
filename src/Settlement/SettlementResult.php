@@ -3,6 +3,7 @@
 namespace Square1\Mpp\Settlement;
 
 use Carbon\CarbonImmutable;
+use Square1\Mpp\Protocol\ProblemType;
 
 /**
  * The result of an attempt to settle a credential against a challenge.
@@ -24,6 +25,8 @@ class SettlementResult
         public readonly ?string $failureReason = null,
         public readonly bool $pending = false,
         public readonly ?int $retryAfter = 2,
+        public readonly ?string $problemType = null,
+        public readonly ?string $problemCode = null,
     ) {}
 
     /**
@@ -44,6 +47,19 @@ class SettlementResult
     public static function failure(string $reason): self
     {
         return new self(succeeded: false, failureReason: $reason);
+    }
+
+    /**
+     * Builds the definitive rejection for a Credential Stripe has already
+     * processed, or is still processing, under the same idempotency key.
+     */
+    public static function credentialReplayed(): self
+    {
+        return new self(
+            succeeded: false,
+            problemType: ProblemType::INVALID_CHALLENGE_SLUG,
+            problemCode: ProblemType::CREDENTIAL_REPLAYED_CODE,
+        );
     }
 
     /**

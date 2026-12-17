@@ -894,6 +894,7 @@ A challenge is single-use, and the first successful settlement burns it. What a 
 | Retry of an already-settled challenge (for example, the `200` was lost) | `200` plus the original `Payment-Receipt` | Already paid. Here is the receipt again. No second charge. |
 | Retry while the first settlement is still in flight | `409` plus `Retry-After` | Wait and retry. Do not pay again. |
 | Stripe may have accepted the payment, but its outcome is not known | `500`, normally plus `Retry-After` | Retry the same request with the same credential. Do not pay again. A permanently replayed Stripe `5xx` omits `Retry-After` and requires operator reconciliation. |
+| Stripe reports that the idempotency key is in use, or replays a response below `500` | `402` with `invalid-challenge`, code `credential_replayed`, and a fresh challenge | The old credential is spent. Use the fresh challenge instead of retrying it. |
 | An unknown, expired, or tampered challenge | `402` plus a fresh challenge | This one needs paying. |
 
 The differences are deliberate. Only a `402` means "pay". A `409` means that the payment is in progress. A retryable `500` means that the rail may have accepted it, so the client repeats the same credential while the package recovers the original settlement. A replayed `200` means that the client has already paid. A conformant agent that reads these signals does not pay twice on a retry.
