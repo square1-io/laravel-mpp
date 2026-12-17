@@ -185,8 +185,7 @@ class ChallengeFactory
         ?string $detail = null,
         string $type = 'payment-required',
         ?string $code = null,
-    ): array
-    {
+    ): array {
         $problem = self::PROBLEMS[$type] ?? self::PROBLEMS['payment-required'];
         $slug = isset(self::PROBLEMS[$type]) ? $type : 'payment-required';
         $translation = 'mpp::problems.types.'.$problem['translation'];

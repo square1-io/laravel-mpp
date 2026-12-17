@@ -596,8 +596,7 @@ class PaymentGate
         ?string $detail = null,
         string $type = 'payment-required',
         ?string $code = null,
-    ): Response
-    {
+    ): Response {
         $realm = config('mpp.realm') ?? $request->getHost();
         $accept = AcceptPayment::parse($request->header('Accept-Payment'));
 
