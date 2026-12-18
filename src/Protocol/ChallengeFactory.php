@@ -135,43 +135,36 @@ class ChallengeFactory
      * the request still requires payment. That includes a malformed credential,
      * which the draft records as a 402 and not a 400.
      *
-     * @var array<string, array{title: string, status: int, detail: string}>
+     * @var array<string, array{translation: string, status: int}>
      */
     private const PROBLEMS = [
         'payment-required' => [
-            'title' => 'Payment Required',
+            'translation' => 'payment_required',
             'status' => 402,
-            'detail' => 'Payment is required.',
         ],
         'payment-insufficient' => [
-            'title' => 'Payment Insufficient',
+            'translation' => 'payment_insufficient',
             'status' => 402,
-            'detail' => 'The amount paid is below the amount challenged.',
         ],
         'payment-expired' => [
-            'title' => 'Payment Expired',
+            'translation' => 'payment_expired',
             'status' => 402,
-            'detail' => 'The challenge or authorization has expired.',
         ],
         'verification-failed' => [
-            'title' => 'Verification Failed',
+            'translation' => 'verification_failed',
             'status' => 402,
-            'detail' => 'The payment proof could not be verified.',
         ],
         'method-unsupported' => [
-            'title' => 'Method Unsupported',
+            'translation' => 'method_unsupported',
             'status' => 400,
-            'detail' => 'The requested settlement method is not accepted.',
         ],
         'malformed-credential' => [
-            'title' => 'Malformed Credential',
+            'translation' => 'malformed_credential',
             'status' => 402,
-            'detail' => 'The Payment credential could not be parsed.',
         ],
         'invalid-challenge' => [
-            'title' => 'Invalid Challenge',
+            'translation' => 'invalid_challenge',
             'status' => 402,
-            'detail' => 'The challenge is unknown, expired, or already used.',
         ],
     ];
 
@@ -187,20 +180,29 @@ class ChallengeFactory
      * @param  list<Challenge>  $challenges
      * @return array<string, mixed>
      */
-    public function problemDocument(array $challenges, ?string $detail = null, string $type = 'payment-required'): array
-    {
+    public function problemDocument(
+        array $challenges,
+        ?string $detail = null,
+        string $type = 'payment-required',
+        ?string $code = null,
+    ): array {
         $problem = self::PROBLEMS[$type] ?? self::PROBLEMS['payment-required'];
         $slug = isset(self::PROBLEMS[$type]) ? $type : 'payment-required';
+        $translation = 'mpp::problems.types.'.$problem['translation'];
 
         $document = [
-            'type' => 'https://paymentauth.org/problems/'.$slug,
-            'title' => $problem['title'],
+            'type' => ProblemType::BASE_URI.$slug,
+            'title' => trans($translation.'.title'),
             'status' => $problem['status'],
-            'detail' => $detail ?? $problem['detail'],
+            'detail' => $detail ?? trans($translation.'.detail'),
         ];
 
         if ($challenges !== []) {
             $document['challengeId'] = $challenges[0]->id;
+        }
+
+        if ($code !== null) {
+            $document['code'] = $code;
         }
 
         return $document;

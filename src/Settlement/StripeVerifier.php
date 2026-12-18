@@ -6,6 +6,9 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Log;
 use Square1\Mpp\Protocol\Challenge;
 use Square1\Mpp\Protocol\Credential;
+use Stripe\Exception\ApiConnectionException;
+use Stripe\Exception\ApiErrorException;
+use Stripe\Exception\IdempotencyException;
 use Stripe\StripeClient;
 use Throwable;
 
@@ -76,10 +79,20 @@ class StripeVerifier implements Verifier
             $params['customer'] = $context['customer'];
         }
 
+        $pendingReference = isset($context['pending_settlement_ref']) && is_string($context['pending_settlement_ref'])
+            ? $context['pending_settlement_ref']
+            : null;
+
         try {
-            $paymentIntent = $this->client()->paymentIntents->create($params, [
-                'idempotency_key' => $challenge->id,
-            ]);
+            // Once Stripe returned an id, read that same PaymentIntent on every
+            // retry. If the create response was lost before an id reached us,
+            // repeat create with the original challenge id as the idempotency
+            // key. Stripe then returns the result of the original request.
+            $paymentIntent = $pendingReference !== null
+                ? $this->client()->paymentIntents->retrieve($pendingReference)
+                : $this->client()->paymentIntents->create($params, [
+                    'idempotency_key' => $challenge->id,
+                ]);
         } catch (Throwable $e) {
             Log::error('[mpp] Stripe settlement raised '.$e::class.': '.$e->getMessage(), [
                 'challenge_id' => $challenge->id,
@@ -87,7 +100,36 @@ class StripeVerifier implements Verifier
                 'exception' => $e,
             ]);
 
+            // Stripe has already associated this idempotency key with a request,
+            // or is still processing it. The Credential is therefore spent. A
+            // fresh Challenge uses a fresh key; retrying this one cannot safely
+            // start another settlement.
+            if ($pendingReference === null && $this->credentialWasReplayed($e)) {
+                return SettlementResult::credentialReplayed();
+            }
+
+            // A read failure cannot prove that a known PaymentIntent failed. A
+            // connection, rate-limit, or server error during create
+            // also cannot prove that Stripe did not accept the request. Keep
+            // the outcome pending so the gate never answers with a new payable
+            // challenge.
+            if ($pendingReference !== null || $this->outcomeMayBeUnknown($e)) {
+                return SettlementResult::pending(
+                    $pendingReference,
+                    $this->isReplayedServerError($e) ? null : 2,
+                );
+            }
+
             return SettlementResult::failure(self::PUBLIC_FAILURE);
+        }
+
+        if (($paymentIntent->status ?? null) === 'processing') {
+            Log::info('[mpp] Stripe PaymentIntent is still processing.', [
+                'challenge_id' => $challenge->id,
+                'payment_intent' => $paymentIntent->id ?? null,
+            ]);
+
+            return SettlementResult::pending($paymentIntent->id ?? $pendingReference);
         }
 
         if (($paymentIntent->status ?? null) !== 'succeeded') {
@@ -128,5 +170,71 @@ class StripeVerifier implements Verifier
             'api_key' => $this->secretKey,
             'stripe_version' => $this->apiVersion,
         ]);
+    }
+
+    private function outcomeMayBeUnknown(Throwable $exception): bool
+    {
+        if ($exception instanceof ApiConnectionException) {
+            return true;
+        }
+
+        if (! $exception instanceof ApiErrorException) {
+            return false;
+        }
+
+        $status = $exception->getHttpStatus();
+
+        return $status === null || $status === 429 || $status >= 500;
+    }
+
+    /**
+     * Reports that Stripe has already seen this idempotency key.
+     *
+     * A 409, Stripe's idempotency exception/code/type, or an idempotently
+     * replayed response below 500 is definitive: this Credential was already
+     * used. A replayed 5xx is different because the original outcome remains
+     * unknown, so it stays on the reconciliation path below.
+     */
+    private function credentialWasReplayed(Throwable $exception): bool
+    {
+        if (! $exception instanceof ApiErrorException) {
+            return false;
+        }
+
+        $body = $exception->getJsonBody();
+        $error = is_array($body['error'] ?? null) ? $body['error'] : [];
+
+        if ($exception instanceof IdempotencyException
+            || $exception->getHttpStatus() === 409
+            || $exception->getStripeCode() === 'idempotency_key_in_use'
+            || ($error['type'] ?? null) === 'idempotency_error'
+            || ($error['code'] ?? null) === 'idempotency_key_in_use') {
+            return true;
+        }
+
+        $status = $exception->getHttpStatus();
+
+        return $status !== null && $status < 500 && $this->isIdempotentReplay($exception);
+    }
+
+    /**
+     * Stripe permanently replays a stored 5xx for the same idempotency key.
+     * Automatic retries cannot change that answer, so omit Retry-After and let
+     * the operator reconcile it with Stripe's request id.
+     */
+    private function isReplayedServerError(Throwable $exception): bool
+    {
+        if (! $exception instanceof ApiErrorException || ($exception->getHttpStatus() ?? 0) < 500) {
+            return false;
+        }
+
+        return $this->isIdempotentReplay($exception);
+    }
+
+    private function isIdempotentReplay(ApiErrorException $exception): bool
+    {
+        $headers = $exception->getHttpHeaders();
+
+        return ($headers['Idempotent-Replayed'] ?? $headers['idempotent-replayed'] ?? null) === 'true';
     }
 }

@@ -25,6 +25,7 @@ use Square1\Mpp\Protocol\ChallengeBinding;
 use Square1\Mpp\Protocol\ChallengeFactory;
 use Square1\Mpp\Protocol\ChallengeStore;
 use Square1\Mpp\Protocol\CredentialParser;
+use Square1\Mpp\Protocol\PendingSettlementStore;
 use Square1\Mpp\Protocol\SettlementLedger;
 use Square1\Mpp\Settlement\SettlementChecker;
 use Square1\Mpp\Settlement\StripeVerifier;
@@ -69,6 +70,11 @@ class MppServiceProvider extends ServiceProvider
         $this->app->singleton(SettlementLedger::class, fn ($app) => new SettlementLedger(
             cache: $app['cache']->store(config('mpp.cache_store')),
             ttl: (int) config('mpp.settlement_replay_ttl', 300),
+        ));
+
+        $this->app->singleton(PendingSettlementStore::class, fn ($app) => new PendingSettlementStore(
+            cache: $app['cache']->store(config('mpp.cache_store')),
+            ttl: (int) config('mpp.settlement_pending_ttl', 86400),
         ));
 
         $this->app->bind(StripeVerifier::class, fn ($app) => new StripeVerifier(
@@ -126,6 +132,7 @@ class MppServiceProvider extends ServiceProvider
             cache: $app->make(CacheFactory::class),
             configValidator: $app->make(MethodConfigValidator::class),
             ledger: $app->make(SettlementLedger::class),
+            pendingSettlements: $app->make(PendingSettlementStore::class),
             sessionTtl: (int) config('mpp.session_ttl', 3600),
             settleLockTtl: (int) config('mpp.settle_lock_ttl', 300),
             replayMaxBytes: (int) config('mpp.replay_max_bytes', 262144),
@@ -144,9 +151,15 @@ class MppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $this->loadTranslationsFrom(__DIR__.'/../lang', 'mpp');
+
         $this->publishes([
             __DIR__.'/../config/mpp.php' => config_path('mpp.php'),
         ], 'mpp-config');
+
+        $this->publishes([
+            __DIR__.'/../lang' => lang_path('vendor/mpp'),
+        ], 'mpp-translations');
 
         $this->publishes([
             __DIR__.'/../database/migrations/create_mpp_sessions_table.php.stub' => $this->migrationPath('create_mpp_sessions_table'),

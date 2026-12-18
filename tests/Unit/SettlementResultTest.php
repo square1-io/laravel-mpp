@@ -30,6 +30,16 @@ it('exposes a rail-neutral settlementRef', function () {
         ->and($result->currency)->toBe('USD');
 });
 
+it('represents an indeterminate settlement without treating it as a failure', function () {
+    $result = SettlementResult::pending('pi_pending', 5);
+
+    expect($result->succeeded)->toBeFalse()
+        ->and($result->pending)->toBeTrue()
+        ->and($result->settlementRef)->toBe('pi_pending')
+        ->and($result->failureReason)->toBeNull()
+        ->and($result->retryAfter)->toBe(5);
+});
+
 it('renders a spec base64url receipt for a stripe settlement', function () {
     $receipt = Receipt::fromSettlement(aChallenge('stripe'), SettlementResult::settled('pi_1', 50, 'USD'), 'stripe');
     $decoded = decodeReceipt($receipt->header());

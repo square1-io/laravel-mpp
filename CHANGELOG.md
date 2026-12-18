@@ -8,9 +8,15 @@ The public API is the config file, the middleware argument syntax, the `#[Requir
 
 ## [Unreleased]
 
+### Fixed
+
+- **A lost or delayed Stripe response no longer turns into a second payable challenge.** A connection failure, retryable Stripe API error, or `processing` PaymentIntent now returns a `500` without `WWW-Authenticate`. The package retains the original challenge and credential fingerprint, then retries the same idempotent create or retrieves the known PaymentIntent when the client repeats the same credential. Retryable outcomes carry `Retry-After`; a permanently replayed Stripe `5xx` omits it and requires operator reconciliation. `mpp.settlement_pending_ttl` (`MPP_SETTLEMENT_PENDING_TTL`) controls the recovery window and defaults to 24 hours.
+- Stripe idempotency conflicts and replayed responses below `500` now retire the spent Credential and return a fresh `invalid-challenge` response with code `credential_replayed`. The package recognises HTTP `409`, Stripe's `idempotency_key_in_use` code, `idempotency_error` type, and `Idempotent-Replayed` header. Replayed `5xx` responses remain indeterminate and require reconciliation.
+
 ### Added
 
 - Optional `mpp.methods.stripe.livemode` (`STRIPE_LIVEMODE`) advertises whether the Stripe Business Network Profile takes live or test payments in Stripe charge challenges. It is omitted by default and does not affect other rails. The value must be a boolean when set.
+- Human-readable RFC 9457 problem titles and details now use namespaced Laravel translations. Applications can publish them with `php artisan vendor:publish --tag=mpp-translations`, override them under `lang/vendor/mpp`, and select the response language through the application locale. Machine-readable problem types, codes, statuses and headers remain stable.
 
 ## [2.4.0]
 

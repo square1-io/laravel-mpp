@@ -52,6 +52,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Indeterminate settlement recovery window
+    |--------------------------------------------------------------------------
+    |
+    | How long the package keeps the original challenge and credential binding
+    | when a payment rail may have accepted a payment but its final outcome is
+    | not known. During this window, the same credential can recover the same
+    | settlement instead of receiving a fresh 402 and paying again.
+    |
+    | The default is 24 hours, matching Stripe's minimum idempotency-key
+    | retention. Use a shared cache store in a multi-node deployment.
+    |
+    */
+    'settlement_pending_ttl' => (int) env('MPP_SETTLEMENT_PENDING_TTL', 86400),
+
+    /*
+    |--------------------------------------------------------------------------
     | Replayable response size limit (bytes)
     |--------------------------------------------------------------------------
     |
@@ -97,8 +113,8 @@ return [
     |--------------------------------------------------------------------------
     |
     | The cache store that holds the protocol state of the package: the issued
-    | challenges, the settlement replay ledger, and the settlement lock for each
-    | challenge.
+    | challenges, pending settlements, the settlement replay ledger, and the
+    | settlement lock for each challenge.
     |
     | Null follows the default cache store of your application. That is correct for
     | local development and for testing in one process.
