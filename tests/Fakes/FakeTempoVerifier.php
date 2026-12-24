@@ -15,12 +15,15 @@ class FakeTempoVerifier implements Verifier
 {
     public static bool $succeed = true;
 
+    public static bool $pending = false;
+
     public static int $calls = 0;
 
     public static function reset(): void
     {
         self::$succeed = true;
         self::$calls = 0;
+        self::$pending = false;
     }
 
     public function verify(Credential $credential, Challenge $challenge, array $context = []): SettlementResult
@@ -29,6 +32,10 @@ class FakeTempoVerifier implements Verifier
 
         if (! $credential->isSettlementProof()) {
             return SettlementResult::failure('No settlement proof presented.');
+        }
+
+        if (self::$pending) {
+            return SettlementResult::pending('0xtempo_pending');
         }
 
         if (! self::$succeed) {

@@ -19,6 +19,8 @@ final class FakeRpcClient implements RpcClient
     /** @var array<string, mixed>|null */
     public ?array $receipt = null;
 
+    public bool $alreadyMined = false;
+
     public int $head = 100;
 
     public ?string $forcedHash = null;
@@ -44,7 +46,7 @@ final class FakeRpcClient implements RpcClient
 
     public function getTransactionReceipt(string $hash): ?array
     {
-        return $this->receipt;
+        return $this->alreadyMined || $this->broadcasts !== [] ? $this->receipt : null;
     }
 
     public function blockNumber(): int

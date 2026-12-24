@@ -14,6 +14,7 @@ use Square1\Mpp\Metering\Session;
 use Square1\Mpp\Metering\SessionHeader;
 use Square1\Mpp\Metering\SessionStore;
 use Square1\Mpp\Protocol\AcceptPayment;
+use Square1\Mpp\Protocol\Challenge;
 use Square1\Mpp\Protocol\ChallengeBinding;
 use Square1\Mpp\Protocol\ChallengeFactory;
 use Square1\Mpp\Protocol\ChallengeStore;
@@ -175,7 +176,7 @@ class PaymentGate
         // server minted while the route did offer it.
         if ($challenge->scope() !== $spec->scope || ! in_array($challenge->method, $spec->offeredMethods, true)) {
             if ($pending !== null) {
-                return $this->settlementOutcomeUnknown($challenge->id, 2);
+                return $this->settlementOutcomeUnknown($challenge, 2);
             }
 
             return $this->challenge($request, $spec, $this->translated('details.wrong_resource'), 'invalid-challenge');
@@ -192,7 +193,7 @@ class PaymentGate
         $resource = $challenge->opaque['resource'] ?? null;
         if ($resource !== null && $resource !== $this->resourceIdentity($request)) {
             if ($pending !== null) {
-                return $this->settlementOutcomeUnknown($challenge->id, 2);
+                return $this->settlementOutcomeUnknown($challenge, 2);
             }
 
             return $this->challenge($request, $spec, $this->translated('details.wrong_resource'), 'invalid-challenge');
@@ -206,7 +207,7 @@ class PaymentGate
         // the quote.
         if ($challenge->digestParam() !== '' && $challenge->digestParam() !== (Digest::forRequest($request) ?? '')) {
             if ($pending !== null) {
-                return $this->settlementOutcomeUnknown($challenge->id, 2);
+                return $this->settlementOutcomeUnknown($challenge, 2);
             }
 
             return $this->challenge($request, $spec, $this->translated('details.body_mismatch'), 'invalid-challenge');
@@ -217,7 +218,7 @@ class PaymentGate
         // is a malformed credential.
         if (! $credential->echoes($challenge)) {
             if ($pending !== null) {
-                return $this->settlementOutcomeUnknown($challenge->id, 2);
+                return $this->settlementOutcomeUnknown($challenge, 2);
             }
 
             return $this->challenge($request, $spec, $this->translated('details.credential_mismatch'), 'malformed-credential');
@@ -275,12 +276,15 @@ class PaymentGate
             // indeterminate can resume it. A changed SPT must never inherit the
             // original payment's state.
             if ($pending !== null && ! hash_equals($pending->fingerprint, $fingerprint)) {
-                return $this->settlementOutcomeUnknown($challenge->id, 2);
+                return $this->settlementOutcomeUnknown($challenge, 2);
             }
 
             $result = $this->verifiers->make($method)->verify($credential, $challenge, [
                 'customer' => $this->resolvePayerCustomer($request, $method),
                 'pending_settlement_ref' => $pending?->settlementRef,
+                'record_broadcast_attempt' => function (string $hash) use ($challenge, $fingerprint): void {
+                    $this->pendingSettlements->record($challenge, $fingerprint, $hash);
+                },
             ]);
 
             if ($result->pending) {
@@ -290,7 +294,7 @@ class PaymentGate
                     $result->settlementRef ?? $pending?->settlementRef,
                 );
 
-                return $this->settlementOutcomeUnknown($challenge->id, $result->retryAfter);
+                return $this->settlementOutcomeUnknown($challenge, $result->retryAfter);
             }
 
             $this->pendingSettlements->forget($challenge->id);
@@ -508,26 +512,29 @@ class PaymentGate
     }
 
     /**
-     * Returns a retryable 500 when the rail may have accepted the payment.
+     * Reports an unknown outcome without offering a fresh challenge.
      *
-     * A 402 would tell the caller to pay again. This response instead tells it
+     * Tempo uses a challenge-free 402 and Stripe uses a 500. Both tell the client
      * to repeat the same request and credential while the package recovers the
      * original settlement.
      */
-    private function settlementOutcomeUnknown(string $challengeId, ?int $retryAfter): Response
+    private function settlementOutcomeUnknown(Challenge $challenge, ?int $retryAfter): Response
     {
         $detail = $retryAfter === null
             ? $this->translated('payment_outcome_unknown.reconciliation_detail')
             : $this->translated('payment_outcome_unknown.retryable_detail');
 
+        $tempo = $challenge->method === 'tempo';
+        $status = $tempo ? Response::HTTP_PAYMENT_REQUIRED : Response::HTTP_INTERNAL_SERVER_ERROR;
+
         $response = $this->problem([
-            'type' => ProblemType::INTERNAL_PAYMENT_ERROR,
+            'type' => $tempo ? ProblemType::PAYMENT_OUTCOME_UNKNOWN : ProblemType::INTERNAL_PAYMENT_ERROR,
             'title' => $this->translated('payment_outcome_unknown.title'),
-            'status' => Response::HTTP_INTERNAL_SERVER_ERROR,
-            'code' => ProblemType::INTERNAL_PAYMENT_ERROR_CODE,
+            'status' => $status,
+            'code' => $tempo ? ProblemType::PAYMENT_OUTCOME_UNKNOWN_CODE : ProblemType::INTERNAL_PAYMENT_ERROR_CODE,
             'detail' => $detail,
-            'challengeId' => $challengeId,
-        ], Response::HTTP_INTERNAL_SERVER_ERROR);
+            'challengeId' => $challenge->id,
+        ], $status);
 
         return $retryAfter === null
             ? $response

@@ -34,6 +34,8 @@ final class SettlementOutcome
         public readonly ?string $recipient = null,
         public readonly ?int $confirmations = null,
         public readonly ?string $reason = null,
+        public readonly bool $pending = false,
+        public readonly bool $alreadyMined = false,
     ) {}
 
     public static function confirmed(string $settlementRef, int|string $amountMinor, string $currency, string $recipient, ?int $confirmations = null): self

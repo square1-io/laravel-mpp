@@ -659,8 +659,8 @@ The package logs a schema that it cannot resolve, and leaves it out. The documen
 | --- | --- | --- |
 | `Payment-Receipt` | 2xx | after a settlement |
 | `Payment-Session` | 2xx | on a metered route |
-| `WWW-Authenticate` | 402 | always |
-| `Retry-After` | 409 | always |
+| `WWW-Authenticate` | 402 | when offering a payment challenge |
+| `Retry-After` | 409, 402, 500 | settlement in progress or retryable unknown outcome |
 
 You do not choose these headers, you cannot change them, and you cannot remove them, so the package does not ask you to declare them. The 409 response arrives with them. The gate returns it when a payment for the same challenge is already settling, and the document now states that too.
 
@@ -893,6 +893,7 @@ A challenge is single-use, and the first successful settlement burns it. What a 
 | First valid payment | `200` plus `Payment-Receipt` | Settled. |
 | Retry of an already-settled challenge (for example, the `200` was lost) | `200` plus the original `Payment-Receipt` | Already paid. Here is the receipt again. No second charge. |
 | Retry while the first settlement is still in flight | `409` plus `Retry-After` | Wait and retry. Do not pay again. |
+| Tempo broadcast attempted, receipt or finality pending | `402 payment-outcome-unknown` with `Retry-After` and no `WWW-Authenticate` | Retry the same request and credential. The server polls the original transaction hash. |
 | Stripe may have accepted the payment, but its outcome is not known | `500`, normally plus `Retry-After` | Retry the same request with the same credential. Do not pay again. A permanently replayed Stripe `5xx` omits `Retry-After` and requires operator reconciliation. |
 | Stripe reports that the idempotency key is in use, or replays a response below `500` | `402` with `invalid-challenge`, code `credential_replayed`, and a fresh challenge | The old credential is spent. Use the fresh challenge instead of retrying it. |
 | An unknown, expired, or tampered challenge | `402` plus a fresh challenge | This one needs paying. |

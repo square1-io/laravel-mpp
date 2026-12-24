@@ -234,7 +234,7 @@ it('fails closed when the receipt is absent (never mined)', function () {
 
     $result = tempoVerifier($rpc)->verifyTempo(capturedCredential(), tempoState());
 
-    expect($result->succeeded)->toBeFalse()->and($result->failureReason)->toContain('not mined');
+    expect($result->succeeded)->toBeFalse()->and($result->pending)->toBeTrue();
 });
 
 it('fails closed when the mined receipt has no matching transfer log', function () {
@@ -253,7 +253,7 @@ it('fails closed on insufficient confirmations', function () {
 
     $result = tempoVerifier($rpc, ['confirmations' => 5])->verifyTempo(capturedCredential(), tempoState());
 
-    expect($result->succeeded)->toBeFalse()->and($result->failureReason)->toContain('finality');
+    expect($result->succeeded)->toBeFalse()->and($result->pending)->toBeTrue();
 });
 
 it('fails closed when the broadcast fails and the hash cannot be confirmed', function () {
@@ -334,4 +334,38 @@ it('settles the captured credential through the public Verifier interface', func
 
     expect($result->succeeded)->toBeTrue()
         ->and($result->settlementRef)->toBe(CAPTURED_TX_HASH);
+});
+
+it('recovers a late receipt for the same credential without broadcasting again', function () {
+    $rpc = new FakeRpcClient;
+    $verifier = tempoVerifier($rpc);
+    $attempt = null;
+    $first = $verifier->verifyTempo(capturedCredential(), tempoState(), [
+        'record_broadcast_attempt' => function (string $hash) use (&$attempt, $rpc): void {
+            expect($rpc->broadcasts)->toBeEmpty();
+            $attempt = $hash;
+        },
+    ]);
+
+    expect($first->pending)->toBeTrue()->and($attempt)->toBe(CAPTURED_TX_HASH);
+    $context = ['pending_settlement_ref' => $attempt];
+    $expired = tempoState(['expiresAt' => CarbonImmutable::now()->subMinute()]);
+    expect($verifier->verifyTempo(capturedCredential(), $expired, $context)->pending)->toBeTrue();
+
+    $rpc->receipt = FakeRpcClient::successReceipt(PATH_USD, RECIPIENT, '10000', $attempt);
+    $result = $verifier->verifyTempo(capturedCredential(), $expired, $context);
+
+    expect($result->succeeded)->toBeTrue()
+        ->and($result->settlementRef)->toBe($attempt)
+        ->and($rpc->broadcasts)->toHaveCount(1);
+});
+
+it('rejects a mined transaction without a matching server broadcast attempt', function () {
+    $rpc = new FakeRpcClient(FakeRpcClient::successReceipt(PATH_USD, RECIPIENT, '10000', CAPTURED_TX_HASH));
+    $rpc->alreadyMined = true;
+
+    $result = tempoVerifier($rpc)->verifyTempo(capturedCredential(), tempoState());
+
+    expect($result->problemType)->toBe('invalid-challenge')
+        ->and($rpc->broadcasts)->toBeEmpty();
 });
