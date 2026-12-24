@@ -62,7 +62,7 @@ class TempoVerifier implements Verifier
      * challenge A with a payload that the server minted for a challenge B at a
      * different price that shares an id prefix.
      *
-     * @param  array<string, mixed>  $context  the tempo rail does not use this
+     * @param  array<string, mixed>  $context  persisted attempt and write-ahead callback from the gate
      */
     public function verify(Credential $credential, Challenge $challenge, array $context = []): SettlementResult
     {
@@ -95,7 +95,7 @@ class TempoVerifier implements Verifier
             rawRequest: is_string($echoed['request'] ?? null) ? $echoed['request'] : null,
         );
 
-        return $this->verifyTempo($parsed, $state);
+        return $this->verifyTempo($parsed, $state, $context);
     }
 
     /**
@@ -113,12 +113,13 @@ class TempoVerifier implements Verifier
         return is_array($decoded) ? $decoded : null;
     }
 
-    public function verifyTempo(ParsedTempoCredential $credential, TempoChallengeState $state): SettlementResult
+    public function verifyTempo(ParsedTempoCredential $credential, TempoChallengeState $state, array $context = []): SettlementResult
     {
         // (a) The challenge must not have expired. The caller checks that the
         // challenge exists, and enforces single use, through the ChallengeStore
         // before it calls this class.
-        if ($state->isExpired()) {
+        $attemptHash = $context['pending_settlement_ref'] ?? null;
+        if ($state->isExpired() && $attemptHash === null) {
             return SettlementResult::failure('The challenge has expired.');
         }
 
@@ -173,15 +174,27 @@ class TempoVerifier implements Verifier
         $minConfirmations = max(1, (int) ($this->methodConfig['confirmations'] ?? 1));
 
         try {
+            $recovery = $this->checker instanceof TempoRpcSettlementChecker
+                ? [$attemptHash, $context['record_broadcast_attempt'] ?? null]
+                : [];
             $outcome = $this->checker->settle(
-                signedTransaction: $credential->signature,
-                expectedToken: $state->token,
-                expectedRecipient: $state->recipient,
-                expectedAmount: $state->amount,
-                methodConfig: $this->methodConfig,
+                $credential->signature,
+                $state->token,
+                $state->recipient,
+                $state->amount,
+                $this->methodConfig,
+                ...$recovery,
             );
         } catch (Throwable $e) {
             return SettlementResult::failure('Tempo settlement error: '.$e->getMessage());
+        }
+
+        if ($outcome->alreadyMined) {
+            return SettlementResult::credentialReplayed();
+        }
+
+        if ($outcome->pending) {
+            return SettlementResult::pending($outcome->settlementRef);
         }
 
         if (! $outcome->confirmed) {
@@ -191,9 +204,7 @@ class TempoVerifier implements Verifier
         }
 
         if ($outcome->confirmations !== null && $outcome->confirmations < $minConfirmations) {
-            return SettlementResult::failure(
-                "On-chain settlement has not reached finality ({$outcome->confirmations}/{$minConfirmations} confirmations)."
-            );
+            return SettlementResult::pending($outcome->settlementRef);
         }
 
         if ($outcome->settlementRef === null || $outcome->settlementRef === '') {

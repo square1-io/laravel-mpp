@@ -15,7 +15,8 @@ use Throwable;
  * because the client has already signed a complete transaction that pays its own
  * fees. This class does only the following:
  *
- *   1. It broadcasts the signed bytes with `eth_sendRawTransaction`.
+ *   1. It checks for prior inclusion and records the attempt before broadcast.
+ *      A matching recovery skips broadcast and reads the receipt by hash.
  *   2. It polls `eth_getTransactionReceipt` until the network mines the
  *      transaction.
  *   3. It checks that the status of the receipt is `0x1`, which means success
@@ -48,32 +49,56 @@ final class TempoRpcSettlementChecker implements SettlementChecker
         string $expectedRecipient,
         string $expectedAmount,
         array $methodConfig,
+        ?string $attemptHash = null,
+        ?callable $recordAttempt = null,
     ): SettlementOutcome {
-        $confirmations = max(1, (int) ($methodConfig['confirmations'] ?? 1));
         $pollAttempts = max(1, (int) ($methodConfig['poll_attempts'] ?? 40));
         $pollDelayMs = max(0, (int) ($methodConfig['poll_delay_ms'] ?? 500));
 
-        try {
-            $hash = $this->rpc->sendRawTransaction($signedTransaction);
-        } catch (Throwable $e) {
-            // A re-broadcast of a transaction that the network already knows is
-            // not a failure. The signed bytes are deterministic, so derive the hash
-            // and confirm it.
-            $hash = $this->deriveHash($signedTransaction);
+        $hash = $this->deriveHash($signedTransaction);
+        if ($hash === null) {
+            return SettlementOutcome::unconfirmed('Invalid signed transaction.');
+        }
 
-            if ($hash === null) {
-                return SettlementOutcome::unconfirmed('Broadcast failed: '.$e->getMessage());
+        if ($attemptHash !== null && ! hash_equals($attemptHash, $hash)) {
+            return new SettlementOutcome(confirmed: false, settlementRef: $attemptHash, pending: true);
+        }
+
+        if ($attemptHash === null) {
+            if ($this->rpc->getTransactionReceipt($hash) !== null) {
+                return new SettlementOutcome(confirmed: false, alreadyMined: true);
+            }
+
+            // Write ahead of the RPC call. Even a lost broadcast response or a
+            // worker restart must leave enough state to recover by hash.
+            if ($recordAttempt !== null) {
+                $recordAttempt($hash);
+            }
+
+            try {
+                $this->rpc->sendRawTransaction($signedTransaction);
+            } catch (Throwable) {
+                // The node may have accepted the transaction. Poll its local hash.
             }
         }
 
-        $receipt = $this->awaitReceipt($hash, $pollAttempts, $pollDelayMs);
+        try {
+            $receipt = $this->awaitReceipt($hash, $pollAttempts, $pollDelayMs);
+        } catch (Throwable) {
+            $receipt = null;
+        }
 
         if ($receipt === null) {
-            return SettlementOutcome::unconfirmed('Transaction was not mined before the poll timeout: '.$hash);
+            return new SettlementOutcome(confirmed: false, settlementRef: $hash, pending: true);
         }
 
         $status = isset($receipt['status']) ? strtolower((string) $receipt['status']) : null;
-        if ($status !== '0x1') {
+        if (! in_array($status, ['0x0', '0x1'], true)
+            || strcasecmp((string) ($receipt['transactionHash'] ?? ''), $hash) !== 0) {
+            return new SettlementOutcome(confirmed: false, settlementRef: $hash, pending: true);
+        }
+
+        if ($status === '0x0') {
             return SettlementOutcome::unconfirmed('Transaction reverted on-chain (status '.($status ?? 'absent').'): '.$hash);
         }
 

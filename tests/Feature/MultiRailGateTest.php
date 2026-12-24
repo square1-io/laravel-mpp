@@ -127,3 +127,26 @@ it('rejects a credential answering an unknown challenge id', function () {
 
     expect(FakeVerifier::$calls)->toBe(0);
 });
+
+it('returns a challenge-free Tempo 402 and replays the recovered receipt only for the same credential', function () {
+    $challenge = getChallenge($this, '/multi', 'tempo');
+    $pay = fn (string $signature) => $this->withHeader('Authorization', paymentCredential($challenge, [
+        'type' => 'transaction',
+        'signature' => $signature,
+    ]))->get('/multi');
+
+    FakeTempoVerifier::$pending = true;
+    $pay('0x76abc')->assertStatus(402)
+        ->assertJsonPath('type', 'https://paymentauth.org/problems/payment-outcome-unknown')
+        ->assertJsonPath('challengeId', $challenge['id'])
+        ->assertHeaderMissing('WWW-Authenticate');
+
+    FakeTempoVerifier::$pending = false;
+    $pay('0x76def')->assertStatus(402)->assertHeaderMissing('WWW-Authenticate');
+    expect(FakeTempoVerifier::$calls)->toBe(1);
+
+    $receipt = $pay('0x76abc')->assertOk()->headers->get('Payment-Receipt');
+    expect($receipt)->not->toBeNull();
+    $pay('0x76abc')->assertOk()->assertHeader('Payment-Receipt', $receipt);
+    expect(FakeTempoVerifier::$calls)->toBe(2);
+});

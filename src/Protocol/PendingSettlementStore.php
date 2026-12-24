@@ -19,11 +19,15 @@ class PendingSettlementStore
 
     public function record(Challenge $challenge, string $fingerprint, ?string $settlementRef): void
     {
-        $this->cache->put(
+        $stored = $this->cache->put(
             $this->key($challenge->id),
             serialize(new PendingSettlementRecord($challenge, $fingerprint, $settlementRef)),
             $this->ttl,
         );
+
+        if (! $stored) {
+            throw new \RuntimeException('Could not persist the pending settlement.');
+        }
     }
 
     public function find(string $challengeId): ?PendingSettlementRecord
